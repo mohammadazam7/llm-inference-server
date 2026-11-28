@@ -10,7 +10,7 @@ request, a tagged release and a changelog entry.
 - [x] **M2 (Nov 26): continuous batching.** A step-level scheduler that admits
   and retires requests while the batch runs, tested with a fake runtime and measured
   against the baseline and static batching.
-- [ ] **M3 (Dec 10 to 19): paged KV cache.** Fixed-size blocks from a shared pool with a
+- [x] **M3 (Nov 28): paged KV cache.** Fixed-size blocks from a shared pool with a
   free list, bounded memory, and back-pressure when the pool is full.
 - [ ] **M4 (Dec 20 to 30): quantization.** INT8 weights with speed, memory and quality
   compared with the float model.
