@@ -7,6 +7,11 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- A paged cache: one pool of equal blocks with a free list, with invariants checked in
+  tests after every operation.
+- Memory-aware batching with two admission policies, `reserve` and `optimistic`
+  (preemption and recomputation), and `--pool-blocks`, `--block-tokens` and
+  `--cache-policy` on `llm-loadtest`.
 - `ContinuousBatcher`, a step-level scheduler that admits waiting requests and retires
   finished or cancelled ones at every decoding step, and `serve_static_batches` as a
   second baseline. Both return exactly the tokens the one-at-a-time server returns.

@@ -18,13 +18,19 @@ import argparse
 import math
 import random
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import partial
 
 from llm_inference_server.baseline import Completion, Request, serve_one_at_a_time
 from llm_inference_server.clock import VirtualClock
+from llm_inference_server.kvcache import PagedCache
 from llm_inference_server.runtime import SimulatedRuntime
-from llm_inference_server.scheduler import serve_continuous, serve_static_batches
+from llm_inference_server.scheduler import (
+    POLICIES,
+    ContinuousBatcher,
+    serve_continuous,
+    serve_static_batches,
+)
 
 Server = Callable[[SimulatedRuntime, Sequence[Request], VirtualClock], list[Completion]]
 
@@ -154,6 +160,42 @@ def run(
     return report(completions)
 
 
+@dataclass
+class MemoryLimited:
+    """The continuous server with a paged cache of ``pool_blocks`` blocks. It keeps the
+    batcher of its last run so the cache counters can be read afterwards."""
+
+    pool_blocks: int
+    block_tokens: int = 16
+    policy: str = "reserve"
+    max_batch: int = 8
+    batcher: ContinuousBatcher | None = field(default=None, init=False)
+
+    def __call__(
+        self, runtime: SimulatedRuntime, requests: Sequence[Request], clock: VirtualClock
+    ) -> list[Completion]:
+        cache = PagedCache(self.pool_blocks, self.block_tokens)
+        self.batcher = ContinuousBatcher(
+            runtime, max_batch=self.max_batch, cache=cache, policy=self.policy
+        )
+        return serve_continuous(runtime, requests, clock, batcher=self.batcher)
+
+    def memory_lines(self, generated_tokens: int) -> str:
+        """What the cache did in the last run, in the layout of ``Report.table``."""
+        batcher = self.batcher
+        if batcher is None or batcher.cache is None:
+            raise RuntimeError("no run to report on yet")
+        share = batcher.recomputed_tokens / generated_tokens if generated_tokens else 0.0
+        rows = [
+            ("cache policy", self.policy),
+            ("peak memory", f"{batcher.cache.peak_used_blocks} of {self.pool_blocks} blocks"),
+            ("preemptions", f"{batcher.preemptions}"),
+            ("recomputed tokens", f"{batcher.recomputed_tokens} ({share:.1%} of generated)"),
+        ]
+        width = max(len(name) for name, _ in rows)
+        return "\n".join(f"{name:<{width}}  {value}" for name, value in rows)
+
+
 SERVERS = ("one-at-a-time", "static-batch", "continuous")
 
 
@@ -198,6 +240,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     parser.add_argument("--server", choices=[*SERVERS, "all"], default="one-at-a-time")
     parser.add_argument("--max-batch", type=int, default=8, help="sequences per forward pass")
+    parser.add_argument(
+        "--pool-blocks",
+        type=int,
+        default=None,
+        help="limit the continuous server to a paged cache of this many blocks",
+    )
+    parser.add_argument("--block-tokens", type=int, default=16, help="tokens per cache block")
+    parser.add_argument("--cache-policy", choices=POLICIES, default="reserve")
     parser.add_argument("--schedule", choices=["poisson", "constant", "burst"], default="poisson")
     parser.add_argument("--rate", type=float, default=2.0, help="requests per second")
     parser.add_argument("--requests", type=int, default=200)
@@ -214,21 +264,32 @@ def main(argv: Sequence[str] | None = None) -> int:
     else:
         requests = poisson(args.rate, args.requests, args.seed)
     names = SERVERS if args.server == "all" else (args.server,)
-    results = {
-        name: run(
-            server(name, args.max_batch),
-            requests,
-            step_cost=args.step_cost,
-            per_sequence_cost=args.per_sequence_cost,
+    limited: MemoryLimited | None = None
+    if args.pool_blocks is not None:
+        limited = MemoryLimited(
+            args.pool_blocks, args.block_tokens, args.cache_policy, args.max_batch
         )
-        for name in names
-    }
+    try:
+        results = {
+            name: run(
+                limited if limited and name == "continuous" else server(name, args.max_batch),
+                requests,
+                step_cost=args.step_cost,
+                per_sequence_cost=args.per_sequence_cost,
+            )
+            for name in names
+        }
+    except ValueError as error:  # a pool too small for one of the requests
+        print(f"llm-loadtest: {error}")
+        return 2
     print(f"{args.schedule} traffic, {args.requests} requests, seed {args.seed} (simulated time)")
     if args.server == "all":
         print(comparison(results))
     else:
         print(f"server {args.server}")
         print(results[args.server].table())
+    if limited and "continuous" in results:
+        print(limited.memory_lines(results["continuous"].tokens))
     return 0
 
 

@@ -179,3 +179,55 @@ def test_a_preempted_request_reports_its_start_only_once_and_repeats_no_token() 
     # c was admitted at the first step boundary after it arrived, and that stays its start.
     assert done["c"].started == done["b"].started
     assert done["c"].finished > done["a"].finished  # it paid for the preemption in time
+
+
+def test_the_load_test_reports_what_the_cache_did(capsys: pytest.CaptureFixture[str]) -> None:
+    from llm_inference_server.loadtest import main
+
+    common = ["--server", "continuous", "--rate", "4", "--requests", "60", "--seed", "0"]
+    assert main([*common, "--pool-blocks", "40", "--cache-policy", "optimistic"]) == 0
+    out = capsys.readouterr().out
+    assert "cache policy       optimistic" in out
+    assert "peak memory        40 of 40 blocks" in out
+    preemptions = int(
+        next(line for line in out.splitlines() if line.startswith("preemptions")).split()[-1]
+    )
+    assert preemptions > 0 and "% of generated)" in out
+
+    assert main([*common, "--pool-blocks", "40"]) == 0
+    out = capsys.readouterr().out
+    assert "cache policy       reserve" in out and "preemptions        0" in out
+
+    assert main([*common]) == 0
+    assert "cache policy" not in capsys.readouterr().out
+
+
+def test_the_load_test_says_when_the_pool_is_too_small_for_a_request(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from llm_inference_server.loadtest import main
+
+    code = main(["--server", "continuous", "--requests", "60", "--pool-blocks", "4"])
+    assert code == 2
+    assert "blocks, the pool has 4" in capsys.readouterr().out
+
+
+def test_optimism_serves_more_and_wastes_more_than_reserving() -> None:
+    from llm_inference_server.loadtest import MemoryLimited, run
+
+    requests = poisson(rate=4.0, count=200, seed=0)
+    reserve, optimistic = (
+        MemoryLimited(64, policy="reserve"),
+        MemoryLimited(64, policy="optimistic"),
+    )
+    with pytest.raises(RuntimeError, match="no run to report on"):
+        reserve.memory_lines(0)
+    a, b = run(reserve, requests), run(optimistic, requests)
+    assert a.tokens == b.tokens
+    assert b.tokens_per_second > a.tokens_per_second
+    assert b.ttft_p50 < a.ttft_p50
+    assert reserve.batcher is not None and optimistic.batcher is not None
+    assert reserve.batcher.recomputed_tokens == 0
+    assert optimistic.batcher.recomputed_tokens > 0.1 * b.tokens
+    # Reserving leaves part of the pool unused even while requests are waiting.
+    assert reserve.batcher.cache is not None and reserve.batcher.cache.peak_used_blocks < 64

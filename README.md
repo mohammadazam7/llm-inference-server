@@ -5,8 +5,8 @@ what the standard serving techniques buy: continuous batching, a paged key-value
 INT8 quantization and token streaming. Every technique is compared against a naive
 server that handles one request at a time, on the same hardware and the same load.
 
-> **Status:** milestone 2. The baseline, the load-test harness, the streaming HTTP API
-> and the batching schedulers are in place; the paged KV cache comes next. Every
+> **Status:** milestone 3. The baseline, the load-test harness, the streaming HTTP API,
+> the batching schedulers and the paged cache are in place; quantization comes next. Every
 > throughput and latency figure here was produced by the harness, in simulated time.
 
 ## Why
@@ -108,6 +108,58 @@ second continuous batching still starts answering sooner (TTFT p50 0.047 s again
 because sequences that share a pass slow each other down. Whether batching pays depends
 on the hardware, which is the open question the design doc set out to answer
 (`--step-cost 0 --per-sequence-cost 0.012` reproduces these).
+
+## When memory runs out
+
+Every running sequence keeps keys and values for its tokens, so memory limits the batch
+before the batch size does. The cache here is one pool of equal blocks with a free list
+(16 tokens a block): a sequence takes a block when it crosses a block boundary and gives
+them all back when it ends, and nothing stored is ever moved.
+
+What to do when the pool is full is a policy, and there are two:
+
+- **reserve** admits a request only when the blocks for its prompt and for every token
+  it may generate are free and not promised to another request. Nothing admitted can run
+  out. Requests that stop early leave reserved memory unused.
+- **optimistic** admits on the prompt alone. When the pool runs dry, the most recently
+  admitted sequence is preempted and later recomputes what it had produced, without
+  sending any token twice.
+
+The same 200 requests at 4 per second, where this workload peaks at 129 blocks when
+memory is unlimited:
+
+| Pool | Policy | Throughput | TTFT p50 | Latency p95 | Recomputed tokens |
+|---|---|---|---|---|---|
+| 129 blocks | reserve | 295.4 tokens/s | 13.1 s | 35.0 s | 0 |
+| | optimistic | 302.0 tokens/s | 12.4 s | 33.5 s | 0 |
+| 96 blocks | reserve | 262.4 tokens/s | 19.1 s | 45.0 s | 0 |
+| | optimistic | 290.0 tokens/s | 13.2 s | 36.3 s | 3.5% |
+| 64 blocks | reserve | 208.6 tokens/s | 32.8 s | 69.5 s | 0 |
+| | optimistic | 221.6 tokens/s | 25.1 s | 62.2 s | 23.3% |
+| 30 blocks | reserve | 104.6 tokens/s | 93.8 s | 183.8 s | 0 |
+| | optimistic | 106.7 tokens/s | 83.3 s | 177.9 s | 62.3% |
+
+Optimistic admission is ahead at every size, by a lot when memory is a little short and
+by almost nothing when it is very short: at 30 blocks it redoes 62% of its tokens to gain
+2% in throughput. Reserving never fills the pool (57 of 64 blocks at its peak) because
+it holds memory for tokens that are never generated. Either way every request receives
+exactly the tokens of the one-at-a-time server; the tests check that for both policies
+and three pool sizes.
+
+One caveat about the cost model: a recomputed token is charged a full decoding step
+here. A real model would rebuild a preempted sequence's cache in one pass over its
+tokens, which is cheaper, so these figures understate optimistic admission. Reproduce
+with `llm-loadtest --server continuous --rate 4 --pool-blocks 64 --cache-policy optimistic`.
+
+**Block size.** The only memory a paged cache can waste is the unfilled tail of each
+sequence's last block. On this workload, peak memory in token slots compared with
+storing exactly one slot per token:
+
+| Tokens per block | 4 | 16 | 64 | 256 |
+|---|---|---|---|---|
+| Extra memory at the peak | 0.4% | 3.0% | 11.8% | 53.3% |
+
+Small blocks waste little and mean more block lookups per sequence; 16 is the default.
 
 These are simulated times from the cost model above, not measurements of real hardware.
 Real numbers come when the server runs tiny-llm checkpoints.
