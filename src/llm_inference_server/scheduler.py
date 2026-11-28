@@ -25,6 +25,7 @@ from dataclasses import dataclass, field
 
 from llm_inference_server.baseline import Completion, Request
 from llm_inference_server.clock import VirtualClock
+from llm_inference_server.kvcache import PagedCache
 from llm_inference_server.runtime import Runtime
 
 
@@ -52,22 +53,45 @@ class _Active:
     produced: int = 0
 
 
+POLICIES = ("reserve", "optimistic")
+
+
 @dataclass
 class ContinuousBatcher:
     """The step-level scheduler. It knows nothing about time or transport: a caller
     submits requests, calls ``step`` in a loop and forwards the events, which is the
-    same whether the caller is a simulation or an HTTP server."""
+    same whether the caller is a simulation or an HTTP server.
+
+    With a ``cache`` the batch is also limited by memory, and ``policy`` decides how:
+
+    - ``reserve`` admits a request only when the blocks for its prompt and for every
+      token it may generate are free and not promised to anyone else. Nothing admitted
+      can ever run out, and memory sits idle for requests that stop early.
+    - ``optimistic`` admits on the prompt alone. When the pool runs dry, the most
+      recently admitted sequence is preempted: its blocks are freed, it goes back to the
+      front of the queue, and when it runs again it recomputes the tokens it had
+      already produced without sending them twice. Memory is used fully, and some work
+      is done twice.
+    """
 
     runtime: Runtime
     max_batch: int = 8
+    cache: PagedCache | None = None
+    policy: str = "reserve"
+    preemptions: int = field(default=0, init=False)
+    recomputed_tokens: int = field(default=0, init=False)
     _waiting: deque[Request] = field(default_factory=deque, init=False)
     _active: list[_Active] = field(default_factory=list, init=False)
     _cancelled: set[str] = field(default_factory=set, init=False)
     _known: set[str] = field(default_factory=set, init=False)
+    _started: set[str] = field(default_factory=set, init=False)
+    _emitted: dict[str, int] = field(default_factory=dict, init=False)
 
     def __post_init__(self) -> None:
         if self.max_batch < 1:
             raise ValueError("max_batch must be at least 1")
+        if self.policy not in POLICIES:
+            raise ValueError(f"policy must be one of {', '.join(POLICIES)}")
 
     @property
     def idle(self) -> bool:
@@ -81,20 +105,75 @@ class ContinuousBatcher:
     def waiting(self) -> tuple[str, ...]:
         return tuple(r.request_id for r in self._waiting)
 
+    def _worst_case(self, request: Request) -> int:
+        assert self.cache is not None
+        return self.cache.blocks_for(len(request.prompt) + request.max_new_tokens)
+
     def submit(self, request: Request) -> None:
         if request.request_id in self._known:
             raise ValueError(f"request {request.request_id!r} was already submitted")
+        if self.cache is not None and self._worst_case(request) > self.cache.blocks:
+            # It could never finish, even alone, so it must not be allowed to wait forever.
+            raise ValueError(
+                f"request {request.request_id!r} can need {self._worst_case(request)} blocks, "
+                f"the pool has {self.cache.blocks}"
+            )
         self._known.add(request.request_id)
         self._waiting.append(request)
 
     def cancel(self, request_id: str) -> bool:
         """Ask for a request to stop. It leaves at the next step boundary, before the
-        forward pass, so its slot is free for a waiting request in that same step.
-        Returns False when the request is unknown or already finished."""
+        forward pass, so its slot and its memory are free for a waiting request in that
+        same step. Returns False when the request is unknown or already finished."""
         if request_id not in self.active and request_id not in self.waiting:
             return False
         self._cancelled.add(request_id)
         return True
+
+    def _release(self, request_id: str) -> None:
+        if self.cache is not None and request_id in self.cache:
+            self.cache.close(request_id)
+
+    def _preempt(self, entry: _Active) -> None:
+        self._release(entry.request.request_id)
+        self._active.remove(entry)
+        self._waiting.appendleft(entry.request)
+        self.preemptions += 1
+
+    def _make_room(self) -> set[str]:
+        """Give every running sequence a slot for the token it is about to produce,
+        oldest first. Returns the ids preempted to make that possible."""
+        cache = self.cache
+        assert cache is not None
+        preempted: set[str] = set()
+        for entry in list(self._active):
+            request_id = entry.request.request_id
+            if request_id in preempted:
+                continue
+            while cache.needed_to_grow(request_id) > cache.free_blocks:
+                victim = self._active[-1]  # the most recently admitted has lost the least
+                preempted.add(victim.request.request_id)
+                self._preempt(victim)
+                if victim is entry:
+                    break
+            else:
+                cache.append(request_id)
+        return preempted
+
+    def _fits(self, request: Request) -> bool:
+        cache = self.cache
+        if cache is None:
+            return True
+        if self.policy == "reserve":
+            promised = sum(
+                self._worst_case(a.request) - len(cache.owned(a.request.request_id))
+                for a in self._active
+            )
+            return self._worst_case(request) <= cache.free_blocks - promised
+        # A request that was preempted comes back only when there is room for everything
+        # it had, or it would be admitted and thrown out again a few steps later.
+        had = self._emitted.get(request.request_id, 0)
+        return cache.blocks_for(len(request.prompt) + had + 1) <= cache.free_blocks
 
     def step(self) -> StepResult:
         events: list[Event] = []
@@ -104,35 +183,56 @@ class ContinuousBatcher:
             for request_id in [*self.active, *self.waiting]:
                 if request_id in self._cancelled:
                     events.append(Event(request_id, finished=True, cancelled=True))
+                    self._release(request_id)
             self._active = [a for a in self._active if a.request.request_id not in self._cancelled]
             self._waiting = deque(r for r in self._waiting if r.request_id not in self._cancelled)
             self._cancelled.clear()
 
-        # 2. Waiting requests take the free slots, oldest first.
+        # 2. Running sequences get memory for their next token before anyone new comes in.
+        preempted = self._make_room() if self.cache is not None else set()
+
+        # 3. Waiting requests take the free slots, oldest first. The queue is never
+        # jumped: if the request at the front does not fit, the ones behind it wait too,
+        # or a large request could be starved by a stream of small ones.
         admitted = []
         while self._waiting and len(self._active) < self.max_batch:
-            request = self._waiting.popleft()
+            request = self._waiting[0]
+            if request.request_id in preempted or not self._fits(request):
+                break
+            self._waiting.popleft()
+            if self.cache is not None:
+                self.cache.open(request.request_id, len(request.prompt))
+                self.cache.append(request.request_id)  # the slot for its first token
             self._active.append(_Active(request, list(request.prompt)))
-            admitted.append(request.request_id)
+            if request.request_id not in self._started:
+                self._started.add(request.request_id)
+                admitted.append(request.request_id)
 
         if not self._active:
             return StepResult(tuple(admitted), tuple(events), ran=False)
 
-        # 3. One forward pass for everything that is running.
+        # 4. One forward pass for everything that is running.
         tokens = self.runtime.step([a.sequence for a in self._active])
 
-        # 4. Each sequence gets its token; finished sequences leave.
+        # 5. Each sequence gets its token; finished sequences leave and free their memory.
         still_running = []
         for entry, token in zip(self._active, tokens, strict=True):
             request = entry.request
             if token == request.stop_token:  # the stop token ends the request, unseen
                 events.append(Event(request.request_id, finished=True))
+                self._release(request.request_id)
                 continue
             entry.sequence.append(token)
             entry.produced += 1
             done = entry.produced == request.max_new_tokens
-            events.append(Event(request.request_id, token=token, finished=done))
-            if not done:
+            if entry.produced > self._emitted.get(request.request_id, 0):
+                self._emitted[request.request_id] = entry.produced
+                events.append(Event(request.request_id, token=token, finished=done))
+            else:
+                self.recomputed_tokens += 1  # sent before it was preempted; not sent again
+            if done:
+                self._release(request.request_id)
+            else:
                 still_running.append(entry)
         self._active = still_running
         return StepResult(tuple(admitted), tuple(events), ran=True)
@@ -172,13 +272,15 @@ def serve_continuous(
     *,
     max_batch: int = 8,
     cancellations: Mapping[str, float] | None = None,
+    batcher: ContinuousBatcher | None = None,
 ) -> list[Completion]:
     """Replay ``requests`` through a ``ContinuousBatcher`` on the virtual clock.
 
     ``cancellations`` maps a request id to the time its client gave up. The request
-    leaves at the first step boundary at or after that time.
+    leaves at the first step boundary at or after that time. Pass a ``batcher`` to use
+    one built with a cache and a policy; its counters can be read after the call.
     """
-    batcher = ContinuousBatcher(runtime, max_batch=max_batch)
+    batcher = batcher or ContinuousBatcher(runtime, max_batch=max_batch)
     pending = deque(_in_arrival_order(requests))
     records = {r.request_id: _Record(r) for r in requests}
     if len(records) != len(requests):
