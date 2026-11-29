@@ -10,7 +10,7 @@ readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }
 authors = [{ name = "Mohammad Azam" }]
-dependencies = ["starlette>=0.40"]
+dependencies = ["numpy>=1.26", "starlette>=0.40"]
 
 [project.scripts]
 llm-loadtest = "llm_inference_server.loadtest:main"
