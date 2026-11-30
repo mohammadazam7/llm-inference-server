@@ -7,6 +7,8 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- `quantize.pack` and `quantize.unpack`: quantized weights as bytes at their bit width,
+  round-tripping exactly, so the reported sizes are sizes on disk.
 - Weight quantization (`quantize`): symmetric integers of 2 to 8 bits with one scale
   per matrix or per row, an integer matrix product, error measures, and a script that
   measures the loss of a tiny-llm checkpoint at each setting.
