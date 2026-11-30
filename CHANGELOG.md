@@ -7,6 +7,9 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- Weight quantization (`quantize`): symmetric integers of 2 to 8 bits with one scale
+  per matrix or per row, an integer matrix product, error measures, and a script that
+  measures the loss of a tiny-llm checkpoint at each setting.
 - A paged cache: one pool of equal blocks with a free list, with invariants checked in
   tests after every operation.
 - Memory-aware batching with two admission policies, `reserve` and `optimistic`

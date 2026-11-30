@@ -5,9 +5,10 @@ what the standard serving techniques buy: continuous batching, a paged key-value
 INT8 quantization and token streaming. Every technique is compared against a naive
 server that handles one request at a time, on the same hardware and the same load.
 
-> **Status:** milestone 3. The baseline, the load-test harness, the streaming HTTP API,
-> the batching schedulers and the paged cache are in place; quantization comes next. Every
-> throughput and latency figure here was produced by the harness, in simulated time.
+> **Status:** milestone 4 in progress. The baseline, the load-test harness, the streaming
+> HTTP API, the batching schedulers, the paged cache and weight quantization are in
+> place. Throughput and latency figures here were produced by the harness, in simulated
+> time; the quantization table is measured on a real checkpoint.
 
 ## Why
 
@@ -163,6 +164,43 @@ Small blocks waste little and mean more block lookups per sequence; 16 is the de
 
 These are simulated times from the cost model above, not measurements of real hardware.
 Real numbers come when the server runs tiny-llm checkpoints.
+
+## Integer weights
+
+A float32 weight takes four bytes. `llm_inference_server.quantize` stores it as a signed
+integer with a float scale, symmetric about zero so that a matrix product can be done on
+the integers and scaled once at the end. The scale is either one per matrix or one per
+output row.
+
+Unlike the tables above, this one is measured on a real model: the 4-layer, 128-wide
+[tiny-llm](https://github.com/mohammadazam7/tiny-llm) checkpoint trained on Tiny
+Shakespeare (940,800 stored values, 99.3% of them in 18 weight matrices). Every matrix is
+rounded and put back, and the validation loss is taken on the same 100 batches each time
+(nats per token, lower is better):
+
+| Weights | Scale | Bytes | Share of float32 | Validation loss | Change |
+|---|---|---|---|---|---|
+| float32 | | 3,763,200 | 100% | 3.4536 | |
+| 8-bit | per matrix | 961,608 | 25.6% | 3.4541 | +0.0005 |
+| 8-bit | per row | 984,576 | 26.2% | 3.4537 | +0.0001 |
+| 6-bit | per matrix | 728,136 | 19.3% | 3.4729 | +0.0193 |
+| 6-bit | per row | 751,104 | 20.0% | 3.4591 | +0.0055 |
+| 4-bit | per matrix | 494,664 | 13.1% | 3.8848 | +0.4312 |
+| 4-bit | per row | 517,632 | 13.8% | 3.5455 | +0.0919 |
+
+- **8 bits are free here.** A quarter of the bytes for a loss change of 0.0005 or less,
+  which is far inside the noise between two evaluation samples.
+- **Below 8 bits the scale matters.** At 6 bits one scale per row costs 0.006 and one per
+  matrix 0.019; at 4 bits it is 0.09 against 0.43. A row of small weights rounded on a
+  grid sized for the largest row in the matrix loses most of its content, and the
+  per-row scale costs about half a percentage point of extra storage to avoid that.
+- **4 bits are not free** for a model this small even with per-row scales: 0.09 nats is
+  more than the second half of training gained (0.06, from step 1,500 to step 3,000).
+
+This is rounding after training, with no calibration data and no retraining. It covers
+storage and accuracy only. Speed is not claimed: numpy has no 8-bit matrix product, so
+the integers are multiplied as floats here, and a real gain needs integer kernels.
+`examples/quantize_tiny_llm.py` reproduces the table from a tiny-llm run directory.
 
 ## The HTTP API
 
