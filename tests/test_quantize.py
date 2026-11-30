@@ -105,3 +105,59 @@ def test_bad_requests_are_refused() -> None:
     with pytest.raises(QuantizeError, match="two dimensions"):
         quantize(np.ones(5, dtype=np.float32), per_channel=True)
     assert quantize(np.ones(5, dtype=np.float32)).values.tolist() == [127] * 5
+
+
+def test_packing_round_trips_every_bit_width_and_scale_kind() -> None:
+    from llm_inference_server.quantize import pack, unpack
+
+    w = uneven(seed=3)
+    for bits in range(2, 9):
+        for per_channel in (False, True):
+            q = quantize(w, per_channel=per_channel, bits=bits)
+            back = unpack(pack(q))
+            assert back.bits == bits and back.per_channel == per_channel
+            np.testing.assert_array_equal(back.values, q.values)
+            np.testing.assert_array_equal(back.scale, q.scale)
+            assert back.values.dtype == np.int8 and back.scale.dtype == np.float32
+
+
+def test_the_packed_size_is_the_size_that_was_claimed() -> None:
+    from llm_inference_server.quantize import pack
+
+    w = weights(64, 48)
+    header = 4 + 2 + 4 + 2 * 4
+    for bits, per_channel in ((8, False), (6, True), (4, False), (3, True)):
+        q = quantize(w, per_channel=per_channel, bits=bits)
+        assert len(pack(q)) == header + q.nbytes
+    assert len(pack(quantize(w, bits=4))) < w.nbytes / 7.8  # an eighth, plus 22 bytes
+
+
+def test_the_extreme_values_and_odd_sizes_survive_packing() -> None:
+    from llm_inference_server.quantize import Quantized, pack, unpack
+
+    values = np.array([[-7, 7, 0], [1, -1, 3]], dtype=np.int8)  # 6 weights of 4 bits: 3 bytes
+    q = Quantized(values, np.array([0.5], dtype=np.float32), 4)
+    np.testing.assert_array_equal(unpack(pack(q)).values, values)
+    odd = Quantized(np.array([-3, 2, 3, -1, 0], dtype=np.int8), np.ones(1, dtype=np.float32), 3)
+    assert len(pack(odd)) == 4 + 2 + 4 + 4 + 4 + 2  # 15 bits round up to 2 bytes
+    np.testing.assert_array_equal(unpack(pack(odd)).values, odd.values)
+    cube = quantize(np.random.default_rng(0).normal(size=(4, 3, 5)), per_channel=True, bits=5)
+    assert unpack(pack(cube)).values.shape == (4, 3, 5)
+
+
+def test_bytes_that_are_not_packed_weights_are_refused() -> None:
+    from llm_inference_server.quantize import pack, unpack
+
+    good = pack(quantize(weights(4, 4), bits=5))
+    with pytest.raises(QuantizeError, match="not packed weights"):
+        unpack(b"nope" + good[4:])
+    with pytest.raises(QuantizeError, match="not packed weights"):
+        unpack(b"QW")
+    with pytest.raises(QuantizeError, match="do not match their header"):
+        unpack(good[:-1])
+    with pytest.raises(QuantizeError, match="do not match their header"):
+        unpack(good + b"\x00")
+    with pytest.raises(QuantizeError, match="header of the packed weights is damaged"):
+        unpack(good[:4] + bytes([9]) + good[5:])
+    with pytest.raises(QuantizeError, match="cut short"):
+        unpack(good[:12])

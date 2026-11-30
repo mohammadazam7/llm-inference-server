@@ -46,7 +46,8 @@ class Quantized:
     @property
     def nbytes(self) -> int:
         """Bytes to store the weights at ``bits`` each, rounded up, plus the scales.
-        Fewer than 8 bits are packed on disk; in memory ``values`` is one byte each."""
+        This is the size of what :func:`pack` writes after its small header; in memory
+        ``values`` is one byte each whatever the bit width."""
         return (self.values.size * self.bits + 7) // 8 + int(self.scale.nbytes)
 
     def dequantize(self) -> np.ndarray:
@@ -60,6 +61,53 @@ class Quantized:
             raise QuantizeError("linear needs a matrix of weights")
         products = np.asarray(x, dtype=np.float32) @ self.values.astype(np.float32).T
         return np.asarray(products * self.scale.reshape(1, -1), dtype=np.float32)
+
+
+MAGIC = b"QW01"
+
+
+def pack(quantized: Quantized) -> bytes:
+    """The quantized weights as bytes, at ``bits`` per weight.
+
+    Layout: 4 bytes of magic, the bit width, the number of dimensions and the number of
+    scales (one byte, one byte, four bytes), each dimension as four bytes, the float32
+    scales, then the integers packed end to end, least significant bit first, each
+    stored as ``value + 2**(bits - 1)`` so that it is non-negative. All little-endian.
+    The payload after the header is exactly ``Quantized.nbytes`` long.
+    """
+    values, bits = quantized.values, quantized.bits
+    header = MAGIC + bytes([bits, values.ndim]) + np.uint32(quantized.scale.size).tobytes()
+    header += np.asarray(values.shape, dtype="<u4").tobytes()
+    shifted = (values.astype(np.int16) + 2 ** (bits - 1)).astype(np.uint8).reshape(-1)
+    # One row of bits per weight, lowest bit first, then all rows end to end.
+    as_bits = (shifted[:, None] >> np.arange(bits, dtype=np.uint8)) & 1
+    packed = np.packbits(as_bits.reshape(-1), bitorder="little")
+    return header + quantized.scale.astype("<f4").tobytes() + packed.tobytes()
+
+
+def unpack(data: bytes) -> Quantized:
+    """The inverse of :func:`pack`. Refuses bytes that are not a packed tensor or whose
+    length does not match their own header."""
+    if len(data) < 10 or data[:4] != MAGIC:
+        raise QuantizeError("these bytes are not packed weights")
+    bits, ndim = data[4], data[5]
+    scales = int(np.frombuffer(data, dtype="<u4", count=1, offset=6)[0])
+    if not 2 <= bits <= 8 or ndim < 1:
+        raise QuantizeError("the header of the packed weights is damaged")
+    start = 10 + 4 * ndim
+    if len(data) < start:
+        raise QuantizeError("the packed weights are cut short")
+    shape = tuple(int(n) for n in np.frombuffer(data, dtype="<u4", count=ndim, offset=10))
+    count = int(np.prod(shape))
+    body = (count * bits + 7) // 8
+    if scales not in (1, shape[0]) or len(data) != start + 4 * scales + body:
+        raise QuantizeError("the packed weights do not match their header")
+    scale = np.frombuffer(data, dtype="<f4", count=scales, offset=start).astype(np.float32)
+    raw = np.frombuffer(data, dtype=np.uint8, count=body, offset=start + 4 * scales)
+    as_bits = np.unpackbits(raw, bitorder="little", count=count * bits).reshape(count, bits)
+    shifted = (as_bits.astype(np.int16) << np.arange(bits, dtype=np.int16)).sum(axis=1)
+    values = (shifted - 2 ** (bits - 1)).astype(np.int8).reshape(shape)
+    return Quantized(values, scale, bits)
 
 
 def quantize(weights: np.ndarray, *, per_channel: bool = False, bits: int = 8) -> Quantized:

@@ -197,6 +197,11 @@ rounded and put back, and the validation loss is taken on the same 100 batches e
 - **4 bits are not free** for a model this small even with per-row scales: 0.09 nats is
   more than the second half of training gained (0.06, from step 1,500 to step 3,000).
 
+The byte counts are not estimates: `pack` writes a quantized matrix at its bit width
+(a 4-bit matrix takes half a byte per weight on disk) and `unpack` reads it back
+exactly, with a test that the packed size is the size reported above plus a header of
+a few bytes.
+
 This is rounding after training, with no calibration data and no retraining. It covers
 storage and accuracy only. Speed is not claimed: numpy has no 8-bit matrix product, so
 the integers are multiplied as floats here, and a real gain needs integer kernels.
