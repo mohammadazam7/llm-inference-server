@@ -17,6 +17,7 @@ request, a tagged release and a changelog entry.
   integer kernels and is not.
 - [ ] **M5 (Dec 31 to Jan 6): tiny-llm checkpoints and the app.** Loading and serving
   models trained by tiny-llm, and the Token Highway web app showing requests moving
-  through the scheduler.
+  through the scheduler. The runtime for tiny-llm checkpoints is done (Dec 1); the app is
+  not.
 - [ ] **M6 (Jan 7 to 10): v1.0.** Results with the hardware stated, runbook, final
   design doc, release.
