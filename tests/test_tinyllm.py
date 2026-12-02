@@ -96,3 +96,36 @@ def test_the_continuous_batcher_returns_what_each_request_would_get_alone(
         for _ in range(request.max_new_tokens):
             alone.append(runtime.step([alone])[0])
         assert done[request.request_id].tokens == tuple(alone[len(request.prompt) :])
+
+
+def test_a_quantized_copy_leaves_the_original_alone(runtime: TinyLLMRuntime) -> None:
+    before = [p.detach().clone() for p in runtime._model.parameters()]
+    low = runtime.quantized(2, per_channel=False)
+    assert all(torch.equal(a, b) for a, b in zip(before, runtime._model.parameters(), strict=True))
+    changed = [
+        not torch.equal(a, b)
+        for a, b in zip(before, low._model.parameters(), strict=True)
+        if a.ndim == 2
+    ]
+    assert changed and all(changed)
+    untouched = [
+        torch.equal(a, b)
+        for a, b in zip(before, low._model.parameters(), strict=True)
+        if a.ndim != 2
+    ]
+    assert all(untouched)  # biases and normalisation weights are not rounded
+
+
+def test_eight_bits_agree_with_float_far_more_often_than_two(runtime: TinyLLMRuntime) -> None:
+    batch = sequences(200, seed=9)
+    exact = runtime.step(batch)
+
+    def agreement(other: TinyLLMRuntime) -> float:
+        return sum(a == b for a, b in zip(exact, other.step(batch), strict=True)) / len(batch)
+
+    eight, two = agreement(runtime.quantized(8)), agreement(runtime.quantized(2))
+    assert eight >= 0.97
+    assert two < eight
+    # Quantized weights hold at most 2**bits - 1 distinct values per row.
+    matrix = next(p for p in runtime.quantized(2)._model.parameters() if p.ndim == 2)
+    assert all(len(torch.unique(row)) <= 3 for row in matrix)

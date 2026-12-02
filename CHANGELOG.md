@@ -7,6 +7,8 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- `TinyLLMRuntime.quantized` and `examples/quantized_agreement.py`: how often
+  quantized weights pick the same tokens as the float model.
 - `TinyLLMRuntime`: serves checkpoints trained by tiny-llm through the `Runtime`
   interface, with exact batching of sequences of different lengths, and
   `examples/measure_step_cost.py`, which measures step cost against batch size.

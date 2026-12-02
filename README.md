@@ -240,6 +240,28 @@ The byte counts are not estimates: `pack` writes a quantized matrix at its bit w
 exactly, with a test that the packed size is the size reported above plus a header of
 a few bytes.
 
+Loss is not the whole story. `TinyLLMRuntime.quantized` serves the rounded weights, and
+`examples/quantized_agreement.py` asks what a user of the model would: given the same
+2,000 held-out contexts of 64 tokens, does it pick the same next token as the float
+model, and does a 20-token greedy continuation come out the same?
+
+| Weights | Scale | Same next token | Same 20 tokens |
+|---|---|---|---|
+| 8-bit | per matrix | 97.0% | 49.7% |
+| 8-bit | per row | 98.4% | 70.9% |
+| 6-bit | per matrix | 84.1% | 5.8% |
+| 6-bit | per row | 92.8% | 25.4% |
+| 4-bit | per matrix | 44.5% | 0.0% |
+| 4-bit | per row | 70.2% | 0.2% |
+
+8-bit weights cost 0.0005 nats or less and still change the next token for 2 to 3 in
+100 contexts, and half of the 20-token continuations under one scale per matrix. Both
+are true at once: where two tokens are almost equally likely, a tiny change in the
+weights flips which one is picked, costs almost nothing in probability, and sends a
+greedy continuation down a different path. "No loss in quality" and "same output" are
+different claims, and only the first holds at 8 bits. A different continuation is not
+a worse one; this measures change, not quality.
+
 This is rounding after training, with no calibration data and no retraining. It covers
 storage and accuracy only. Speed is not claimed: numpy has no 8-bit matrix product, so
 the integers are multiplied as floats here, and a real gain needs integer kernels.
