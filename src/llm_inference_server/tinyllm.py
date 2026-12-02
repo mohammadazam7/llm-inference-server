@@ -54,6 +54,27 @@ class TinyLLMRuntime:
 
         return cls(load_model(checkpoint), threads=threads)
 
+    def quantized(self, bits: int = 8, *, per_channel: bool = True) -> TinyLLMRuntime:
+        """A copy of this runtime whose weight matrices hold the values integer weights
+        of ``bits`` bits would stand for. The original is left untouched.
+
+        Every matrix is rounded with :func:`llm_inference_server.quantize.quantize` and
+        put back as floats, so the copy computes exactly what an integer runtime would,
+        without the speed of one. Biases and normalisation weights stay as they are.
+        """
+        import copy
+
+        from llm_inference_server.quantize import quantize
+
+        torch = self._torch
+        model = copy.deepcopy(self._model)
+        with torch.no_grad():
+            for parameter in model.parameters():
+                if parameter.ndim == 2:
+                    rounded = quantize(parameter.numpy(), per_channel=per_channel, bits=bits)
+                    parameter.copy_(torch.from_numpy(rounded.dequantize()))
+        return TinyLLMRuntime(model)
+
     def step(self, batch: Sequence[Tokens]) -> list[int]:
         if not batch:
             raise ValueError("a step needs at least one sequence")
