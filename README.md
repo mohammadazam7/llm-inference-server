@@ -165,6 +165,44 @@ Small blocks waste little and mean more block lookups per sequence; 16 is the de
 These are simulated times from the cost model above, not measurements of real hardware.
 Real numbers come when the server runs tiny-llm checkpoints.
 
+## A real model behind the scheduler
+
+`TinyLLMRuntime` loads a checkpoint trained by
+[tiny-llm](https://github.com/mohammadazam7/tiny-llm) and serves it through the same
+`Runtime` interface as the simulated model, so the schedulers above run unchanged
+against real forward passes. Sequences of different lengths are padded on the right and
+each answer is read at its own last position. Because attention is causal that is
+exact: the tests check that a sequence gets the same next token in a batch of 16 as
+alone, and that the continuous batcher returns for every request what it would have
+produced on its own.
+
+It also lets the simulation's main assumption be measured. `SimulatedRuntime` charges
+`step_cost + per_sequence_cost * batch` for a step. Timing the 4 x 128 checkpoint
+(940,800 parameters, 64 tokens per sequence, 2 threads of an Intel Xeon at 2.10GHz,
+median of 40 steps):
+
+| Batch | Step ms | ms per sequence | Sequences per second | Against batch 1 |
+|---|---|---|---|---|
+| 1 | 2.36 | 2.36 | 424 | 1.0x |
+| 2 | 3.31 | 1.65 | 605 | 1.4x |
+| 4 | 4.96 | 1.24 | 807 | 1.9x |
+| 8 | 7.11 | 0.89 | 1,125 | 2.7x |
+| 16 | 13.59 | 0.85 | 1,177 | 2.8x |
+| 32 | 25.20 | 0.79 | 1,270 | 3.0x |
+
+- **Batching is worth 3x here, and most of it arrives by batch 8.** The fitted line is
+  1.72 ms + 0.73 ms per sequence, so the fixed part is worth about 2.3 sequences.
+- **On one thread it is worth 1.8x**: 1.14 ms + 1.38 ms per sequence, a fixed part of
+  0.8 sequences. Some of the gain on two threads is the second core, which a batch of
+  one cannot keep busy.
+- **The simulation's default is more generous than this CPU.** It assumes 10 ms + 2 ms
+  per sequence, a fixed part worth 5 sequences, which is closer to a GPU. The simulated
+  tables above stand as scheduler comparisons, not as predictions for this hardware.
+
+`examples/measure_step_cost.py` reproduces the table. torch and tiny-llm are needed
+only for this runtime and are not dependencies of the package; its tests are skipped
+where they are not installed, which includes this project's CI.
+
 ## Integer weights
 
 A float32 weight takes four bytes. `llm_inference_server.quantize` stores it as a signed

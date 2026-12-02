@@ -7,6 +7,9 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- `TinyLLMRuntime`: serves checkpoints trained by tiny-llm through the `Runtime`
+  interface, with exact batching of sequences of different lengths, and
+  `examples/measure_step_cost.py`, which measures step cost against batch size.
 - `quantize.pack` and `quantize.unpack`: quantized weights as bytes at their bit width,
   round-tripping exactly, so the reported sizes are sizes on disk.
 - Weight quantization (`quantize`): symmetric integers of 2 to 8 bits with one scale
