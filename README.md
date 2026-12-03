@@ -256,9 +256,13 @@ model, and does a 20-token greedy continuation come out the same?
 
 8-bit weights cost 0.0005 nats or less and still change the next token for 2 to 3 in
 100 contexts, and half of the 20-token continuations under one scale per matrix. Both
-are true at once: where two tokens are almost equally likely, a tiny change in the
-weights flips which one is picked, costs almost nothing in probability, and sends a
-greedy continuation down a different path. "No loss in quality" and "same output" are
+are true at once, and the reason is measured, not assumed. In the 61 contexts where
+8-bit weights (one scale per matrix) changed the next token, the float model's first
+choice led its second by a median of 0.049 nats, and never by more than 0.32. Where
+the token did not change, the median lead was 0.70 nats. The changes are near-ties:
+a tiny shift in the weights flips which of two almost equally likely tokens is picked,
+costs almost nothing in probability, and sends a greedy continuation down a different
+path. "No loss in quality" and "same output" are
 different claims, and only the first holds at 8 bits. A different continuation is not
 a worse one; this measures change, not quality.
 

@@ -75,7 +75,8 @@ class TinyLLMRuntime:
                     parameter.copy_(torch.from_numpy(rounded.dequantize()))
         return TinyLLMRuntime(model)
 
-    def step(self, batch: Sequence[Tokens]) -> list[int]:
+    def _last_logits(self, batch: Sequence[Tokens]) -> Any:
+        """The logits at each sequence's own last position, one row per sequence."""
         if not batch:
             raise ValueError("a step needs at least one sequence")
         torch = self._torch
@@ -91,7 +92,18 @@ class TinyLLMRuntime:
             tokens[row, : len(window)] = torch.tensor(window, dtype=torch.long)
         with torch.no_grad():
             logits = self._model(tokens)
-        self.batch_sizes.append(len(windows))
         last = torch.tensor([len(window) - 1 for window in windows])
-        chosen = logits[torch.arange(len(windows)), last].argmax(dim=-1)
+        return logits[torch.arange(len(windows)), last]
+
+    def step(self, batch: Sequence[Tokens]) -> list[int]:
+        chosen = self._last_logits(batch).argmax(dim=-1)
+        self.batch_sizes.append(len(batch))
         return [int(token) for token in chosen]
+
+    def margins(self, batch: Sequence[Tokens]) -> list[float]:
+        """How far ahead the chosen token is: the gap in log-probability between the
+        most likely next token and the runner-up, for each sequence. A small margin is
+        a near-tie, where any small change to the weights can change the choice."""
+        log_probabilities = self._torch.log_softmax(self._last_logits(batch), dim=-1)
+        top = log_probabilities.topk(2, dim=-1).values
+        return [float(gap) for gap in top[:, 0] - top[:, 1]]
