@@ -64,6 +64,21 @@ def main() -> None:
             scale = "per row" if per_channel else "per matrix"
             print(f"| {bits}-bit | {scale} | {first:.1%} | {whole:.1%} |")
 
+    # Where does the 8-bit model disagree? Compare how far ahead the float model's choice
+    # was in the contexts where the next token changed and in those where it did not.
+    margins: list[float] = []
+    for start in range(0, len(contexts), 64):
+        margins += runtime.margins(contexts[start : start + 64])
+    eight = continuations(runtime.quantized(8, per_channel=False), contexts, 1)
+    changed = [m for m, a, b in zip(margins, reference, eight, strict=True) if a[0] != b[0]]
+    kept = [m for m, a, b in zip(margins, reference, eight, strict=True) if a[0] == b[0]]
+    print(
+        f"\n8-bit per matrix changed the next token in {len(changed)} contexts. The float "
+        f"model's lead over its second choice there: median {np.median(changed):.3f} nats, "
+        f"largest {max(changed):.3f}. Where the token did not change: median "
+        f"{np.median(kept):.3f} nats."
+    )
+
 
 if __name__ == "__main__":
     main()

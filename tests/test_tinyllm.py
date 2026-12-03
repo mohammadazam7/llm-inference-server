@@ -129,3 +129,19 @@ def test_eight_bits_agree_with_float_far_more_often_than_two(runtime: TinyLLMRun
     # Quantized weights hold at most 2**bits - 1 distinct values per row.
     matrix = next(p for p in runtime.quantized(2)._model.parameters() if p.ndim == 2)
     assert all(len(torch.unique(row)) <= 3 for row in matrix)
+
+
+def test_margins_are_the_gap_between_the_two_most_likely_tokens(runtime: TinyLLMRuntime) -> None:
+    batch = sequences(12, seed=4)
+    margins = runtime.margins(batch)
+    assert len(margins) == 12 and all(margin >= 0 for margin in margins)
+    with torch.no_grad():
+        logits = runtime._model(torch.tensor([batch[0]]))[0, -1]
+    best, second = torch.log_softmax(logits, dim=-1).topk(2).values
+    assert margins[0] == pytest.approx(float(best - second), abs=1e-5)
+    assert runtime.margins([batch[3]])[0] == pytest.approx(
+        margins[3], abs=1e-5
+    )  # batching is exact
+    before = len(runtime.batch_sizes)
+    runtime.margins(batch)
+    assert len(runtime.batch_sizes) == before  # looking at margins is not a decoding step

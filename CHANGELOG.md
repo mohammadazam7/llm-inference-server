@@ -7,6 +7,8 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- `TinyLLMRuntime.margins`, and a measurement showing that the tokens 8-bit weights
+  change are near-ties in the float model.
 - `TinyLLMRuntime.quantized` and `examples/quantized_agreement.py`: how often
   quantized weights pick the same tokens as the float model.
 - `TinyLLMRuntime`: serves checkpoints trained by tiny-llm through the `Runtime`
