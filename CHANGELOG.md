@@ -7,6 +7,8 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- README: the scheduler comparison rerun at the step cost measured on the tiny-llm
+  checkpoint.
 - `TinyLLMRuntime.margins`, and a measurement showing that the tokens 8-bit weights
   change are near-ties in the float model.
 - `TinyLLMRuntime.quantized` and `examples/quantized_agreement.py`: how often

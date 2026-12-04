@@ -203,6 +203,32 @@ median of 40 steps):
 only for this runtime and are not dependencies of the package; its tests are skipped
 where they are not installed, which includes this project's CI.
 
+### The schedulers at this CPU's measured cost
+
+The batching tables above use the simulation's default cost, 10 ms per pass plus 2 ms per
+sequence. Rerun with the cost fitted on the 4 x 128 checkpoint above (1.72 ms plus 0.73
+ms per sequence, 2 threads), the same 200 requests and at most 8 sequences per pass:
+
+| Arrival rate | Server | Throughput | TTFT p50 | TTFT p95 | Latency p95 |
+|---|---|---|---|---|---|
+| 4 req/s | one at a time | 401.7 tokens/s | 5.0 s | 11.9 s | 12.5 s |
+| | static batches | 492.0 tokens/s | 0.44 s | 1.5 s | 2.6 s |
+| | continuous | 509.5 tokens/s | 0.005 s | 0.009 s | 1.0 s |
+| 8 req/s | one at a time | 407.9 tokens/s | 17.8 s | 35.6 s | 36.2 s |
+| | static batches | 607.3 tokens/s | 6.9 s | 15.3 s | 16.6 s |
+| | continuous | 943.4 tokens/s | 0.046 s | 0.92 s | 2.3 s |
+| 16 req/s | one at a time | 408.2 tokens/s | 25.2 s | 47.8 s | 48.4 s |
+| | static batches | 610.8 tokens/s | 13.5 s | 28.1 s | 28.6 s |
+| | continuous | 1046.0 tokens/s | 4.8 s | 10.5 s | 11.7 s |
+
+The ordering is the same as with the default cost and the gaps are smaller, as the
+smaller fixed part predicts: continuous batching tops out near 1,058 tokens/s (8 tokens
+per 7.6 ms step), 2.6 times one at a time, against 3.7 times with the default cost. The
+cost was measured on full forward passes of 64-token sequences with no KV cache, so it
+stands for this model on this CPU only, and every figure in the table is still
+simulated time: `llm-loadtest --server all --step-cost 0.00172 --per-sequence-cost
+0.00073 --rate <rate>` reproduces it.
+
 ## Integer weights
 
 A float32 weight takes four bytes. `llm_inference_server.quantize` stores it as a signed
