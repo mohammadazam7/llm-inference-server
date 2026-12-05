@@ -234,6 +234,45 @@ def comparison(results: dict[str, Report]) -> str:
     )
 
 
+RATES = (0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 4.0, 5.0, 6.0, 8.0, 10.0, 12.0, 16.0, 20.0, 24.0, 32.0)
+
+
+def capacity(
+    server: Server,
+    max_ttft_p95: float,
+    *,
+    rates: Sequence[float] = RATES,
+    requests: int = 200,
+    seed: int = 0,
+    step_cost: float = 0.010,
+    per_sequence_cost: float = 0.002,
+) -> tuple[float | None, dict[float, Report]]:
+    """The highest Poisson rate at which time to first token stays within a target.
+
+    Rates are tried from the lowest up, each with the same seed, and the answer is the
+    last rate before the first one whose TTFT p95 exceeds ``max_ttft_p95``; ``None``
+    when even the lowest misses it. Stopping at the first miss means a lucky pass at a
+    higher rate is never reported. Throughput says how much a server can do; this says
+    how much it can take while still answering promptly.
+    """
+    if max_ttft_p95 <= 0:
+        raise ValueError("the TTFT target must be positive")
+    best: float | None = None
+    tried: dict[float, Report] = {}
+    for rate in sorted(rates):
+        result = run(
+            server,
+            poisson(rate, requests, seed),
+            step_cost=step_cost,
+            per_sequence_cost=per_sequence_cost,
+        )
+        tried[rate] = result
+        if result.ttft_p95 > max_ttft_p95:
+            break
+        best = rate
+    return best, tried
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="llm-loadtest", description="Replay seeded traffic against a simulated server."
@@ -256,7 +295,17 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument(
         "--per-sequence-cost", type=float, default=0.002, help="extra seconds per batched sequence"
     )
+    parser.add_argument(
+        "--max-ttft-p95",
+        type=float,
+        default=None,
+        metavar="SECONDS",
+        help="instead of one run, find the highest Poisson rate each server takes with "
+        "TTFT p95 within this target",
+    )
     args = parser.parse_args(argv)
+    if args.max_ttft_p95 is not None:
+        return _capacity(args)
     if args.schedule == "burst":
         requests = burst(args.requests, args.seed)
     elif args.schedule == "constant":
@@ -290,6 +339,35 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(results[args.server].table())
     if limited and "continuous" in results:
         print(limited.memory_lines(results["continuous"].tokens))
+    return 0
+
+
+def _capacity(args: argparse.Namespace) -> int:
+    if args.max_ttft_p95 <= 0:
+        print("llm-loadtest: --max-ttft-p95 must be positive")
+        return 2
+    names = SERVERS if args.server == "all" else (args.server,)
+    print(
+        f"poisson traffic, {args.requests} requests, seed {args.seed} (simulated time); "
+        f"highest rate with TTFT p95 within {args.max_ttft_p95:.3f} s"
+    )
+    for name in names:
+        best, tried = capacity(
+            server(name, args.max_batch),
+            args.max_ttft_p95,
+            requests=args.requests,
+            seed=args.seed,
+            step_cost=args.step_cost,
+            per_sequence_cost=args.per_sequence_cost,
+        )
+        if best is None:
+            print(f"{name}: misses the target even at {min(RATES)} requests/s")
+        else:
+            at = tried[best]
+            print(
+                f"{name}: {best:g} requests/s "
+                f"(TTFT p95 {at.ttft_p95:.3f} s, {at.tokens_per_second:.1f} tokens/s)"
+            )
     return 0
 
 
