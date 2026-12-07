@@ -82,3 +82,32 @@ def test_cli_prints_the_report(capsys: pytest.CaptureFixture[str]) -> None:
         "poisson traffic, 20 requests, seed 7 (simulated time)\nserver one-at-a-time"
     )
     assert "TTFT p50 / p95" in out and "tokens/s" in out
+
+
+def test_capacity_is_the_last_rate_before_the_first_miss() -> None:
+    from llm_inference_server.loadtest import capacity, server
+
+    best, tried = capacity(server("continuous"), 0.5, step_cost=0.00172, per_sequence_cost=0.00073)
+    assert best == 6.0
+    assert tried[6.0].ttft_p95 <= 0.5 < tried[8.0].ttft_p95
+    assert max(tried) == 8.0  # stops at the first miss
+    slow, _ = capacity(server("one-at-a-time"), 0.5)
+    assert slow is None
+    with pytest.raises(ValueError, match="positive"):
+        capacity(server("continuous"), 0)
+
+
+def test_the_capacity_command_prints_one_line_per_server(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from llm_inference_server.loadtest import main
+
+    assert main(["--server", "all", "--max-ttft-p95", "0.5", "--requests", "50"]) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0].endswith("highest rate with TTFT p95 within 0.500 s")
+    assert [line.split(":")[0] for line in lines[1:]] == [
+        "one-at-a-time",
+        "static-batch",
+        "continuous",
+    ]
+    assert main(["--max-ttft-p95", "-1"]) == 2

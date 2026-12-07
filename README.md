@@ -229,6 +229,26 @@ stands for this model on this CPU only, and every figure in the table is still
 simulated time: `llm-loadtest --server all --step-cost 0.00172 --per-sequence-cost
 0.00073 --rate <rate>` reproduces it.
 
+### How much traffic each server takes while still answering promptly
+
+Throughput says how much a server can do; a service is judged by how much it can take
+before users wait. `llm-loadtest --server all --max-ttft-p95 0.5` tries Poisson rates
+from 0.5 requests a second upwards, same 200 requests and seed each time, and reports the
+last rate before the first one whose TTFT p95 goes over half a second:
+
+| Server | Default cost | Measured cost (above) |
+|---|---|---|
+| one at a time | misses at 0.5 req/s | 1 req/s (TTFT p95 0.45 s) |
+| static batches | misses at 0.5 req/s | 1.5 req/s (0.46 s) |
+| continuous | 1.5 req/s (0.09 s) | 6 req/s (0.27 s, 749 tokens/s) |
+
+At the measured cost continuous batching takes four times the traffic of static
+batches and six times one at a time under the same target. The edge is sharp: at the
+default cost the continuous server's TTFT p95 is 0.09 s at 1.5 requests a second and
+2.2 s at 2, because 2 requests a second is close to what it can serve at all, so the
+queue grows instead of draining. Rates are a fixed grid, so the true limit lies between
+the reported rate and the next one up. This is still simulated time on one seed.
+
 ## Integer weights
 
 A float32 weight takes four bytes. `llm_inference_server.quantize` stores it as a signed
