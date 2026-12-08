@@ -303,6 +303,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="instead of one run, find the highest Poisson rate each server takes with "
         "TTFT p95 within this target",
     )
+    parser.add_argument(
+        "--curve",
+        action="store_true",
+        help="with --max-ttft-p95, also print TTFT p95 at every rate tried, to show where "
+        "each server's latency turns up",
+    )
     args = parser.parse_args(argv)
     if args.max_ttft_p95 is not None:
         return _capacity(args)
@@ -368,6 +374,10 @@ def _capacity(args: argparse.Namespace) -> int:
                 f"{name}: {best:g} requests/s "
                 f"(TTFT p95 {at.ttft_p95:.3f} s, {at.tokens_per_second:.1f} tokens/s)"
             )
+        if args.curve:
+            for rate, result in sorted(tried.items()):
+                mark = "" if result.ttft_p95 <= args.max_ttft_p95 else "  over the target"
+                print(f"  {rate:>5g} req/s  TTFT p95 {result.ttft_p95:>7.3f} s{mark}")
     return 0
 
 
