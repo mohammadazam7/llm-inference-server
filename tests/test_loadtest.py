@@ -134,3 +134,16 @@ def test_the_curve_lists_every_rate_tried_and_marks_the_miss(
         "8",
     ]
     assert lines[-1].endswith("over the target") and not lines[-2].endswith("over the target")
+
+
+def test_seeds_repeat_the_search_and_list_each_answer(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from llm_inference_server.loadtest import main
+
+    args = ["--server", "continuous", "--max-ttft-p95", "0.5", "--seeds", "3"]
+    assert main([*args, "--step-cost", "0.00172", "--per-sequence-cost", "0.00073"]) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[2].startswith("  over 3 seeds: 6, ")
+    assert len(lines[2].split(":")[1].split(",")) == 3
+    assert main(["--max-ttft-p95", "0.5", "--seeds", "0"]) == 2

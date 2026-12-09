@@ -254,6 +254,14 @@ server stays between 5 and 11 ms up to 5 requests a second, reaches 270 ms at 6 
 915 ms at 8: the knee is between 5 and 6, so a target anywhere from 20 ms to 250 ms
 gives the same answer of 5.
 
+`--seeds N` repeats the search with N arrival draws. Seed 0 above turns out to be on
+the lucky side for the two slower servers. Over 10 seeds of 1,000 requests at the
+measured cost and a 0.5 s target, one at a time takes 0.5 requests/s in 8 of the 10
+draws and 1 in the other 2, static batches take 1 or 1.5 (6 and 4 draws), and
+continuous batching takes 5 or 6 (5 and 5). So the honest summary is that continuous
+batching takes 5 to 6 requests/s, about four to five times static batches and ten
+times one at a time, not the single numbers in the table.
+
 ## Integer weights
 
 A float32 weight takes four bytes. `llm_inference_server.quantize` stores it as a signed

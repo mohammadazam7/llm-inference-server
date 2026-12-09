@@ -304,6 +304,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         "TTFT p95 within this target",
     )
     parser.add_argument(
+        "--seeds",
+        type=int,
+        default=1,
+        help="with --max-ttft-p95, repeat the search with this many seeds to show how "
+        "much the answer depends on the arrival draw",
+    )
+    parser.add_argument(
         "--curve",
         action="store_true",
         help="with --max-ttft-p95, also print TTFT p95 at every rate tried, to show where "
@@ -352,6 +359,9 @@ def _capacity(args: argparse.Namespace) -> int:
     if args.max_ttft_p95 <= 0:
         print("llm-loadtest: --max-ttft-p95 must be positive")
         return 2
+    if args.seeds < 1:
+        print("llm-loadtest: --seeds must be at least 1")
+        return 2
     names = SERVERS if args.server == "all" else (args.server,)
     print(
         f"poisson traffic, {args.requests} requests, seed {args.seed} (simulated time); "
@@ -374,6 +384,20 @@ def _capacity(args: argparse.Namespace) -> int:
                 f"{name}: {best:g} requests/s "
                 f"(TTFT p95 {at.ttft_p95:.3f} s, {at.tokens_per_second:.1f} tokens/s)"
             )
+        if args.seeds > 1:
+            answers = [best] + [
+                capacity(
+                    server(name, args.max_batch),
+                    args.max_ttft_p95,
+                    requests=args.requests,
+                    seed=args.seed + i,
+                    step_cost=args.step_cost,
+                    per_sequence_cost=args.per_sequence_cost,
+                )[0]
+                for i in range(1, args.seeds)
+            ]
+            shown = ", ".join("misses" if a is None else f"{a:g}" for a in answers)
+            print(f"  over {args.seeds} seeds: {shown} requests/s")
         if args.curve:
             for rate, result in sorted(tried.items()):
                 mark = "" if result.ttft_p95 <= args.max_ttft_p95 else "  over the target"
