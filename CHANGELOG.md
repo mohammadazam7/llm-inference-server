@@ -7,6 +7,8 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- `llm-loadtest --max-ttft-p95 S --seeds N`: repeat the capacity search over N arrival
+  draws and list every answer.
 - `llm-loadtest --max-ttft-p95 S --curve`: TTFT p95 at every rate tried.
 - `llm-loadtest --max-ttft-p95 SECONDS` and `loadtest.capacity`: the highest Poisson
   rate each server takes with TTFT p95 within a target.
