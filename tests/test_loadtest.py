@@ -111,3 +111,26 @@ def test_the_capacity_command_prints_one_line_per_server(
         "continuous",
     ]
     assert main(["--max-ttft-p95", "-1"]) == 2
+
+
+def test_the_curve_lists_every_rate_tried_and_marks_the_miss(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from llm_inference_server.loadtest import main
+
+    args = ["--server", "continuous", "--max-ttft-p95", "0.5", "--curve"]
+    assert main([*args, "--step-cost", "0.00172", "--per-sequence-cost", "0.00073"]) == 0
+    lines = capsys.readouterr().out.splitlines()[2:]
+    assert [line.split()[0] for line in lines] == [
+        "0.5",
+        "1",
+        "1.5",
+        "2",
+        "2.5",
+        "3",
+        "4",
+        "5",
+        "6",
+        "8",
+    ]
+    assert lines[-1].endswith("over the target") and not lines[-2].endswith("over the target")

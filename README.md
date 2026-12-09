@@ -249,6 +249,11 @@ default cost the continuous server's TTFT p95 is 0.09 s at 1.5 requests a second
 queue grows instead of draining. Rates are a fixed grid, so the true limit lies between
 the reported rate and the next one up. This is still simulated time on one seed.
 
+`--curve` prints TTFT p95 at every rate tried. At the measured cost the continuous
+server stays between 5 and 11 ms up to 5 requests a second, reaches 270 ms at 6 and
+915 ms at 8: the knee is between 5 and 6, so a target anywhere from 20 ms to 250 ms
+gives the same answer of 5.
+
 ## Integer weights
 
 A float32 weight takes four bytes. `llm_inference_server.quantize` stores it as a signed
