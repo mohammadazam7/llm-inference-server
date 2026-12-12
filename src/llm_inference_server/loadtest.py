@@ -317,6 +317,18 @@ def main(argv: Sequence[str] | None = None) -> int:
         "each server's latency turns up",
     )
     args = parser.parse_args(argv)
+    problem = (
+        "--requests must be at least 1"
+        if args.requests < 1
+        else "--rate must be positive"
+        if args.rate <= 0
+        else "--max-batch must be at least 1"
+        if args.max_batch < 1
+        else None
+    )
+    if problem is not None:
+        print(f"llm-loadtest: {problem}")
+        return 2
     if args.max_ttft_p95 is not None:
         return _capacity(args)
     if args.schedule == "burst":
