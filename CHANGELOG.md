@@ -41,3 +41,7 @@ All notable changes to this project are documented here. The format follows
   `llm-serve` runs it with the simulated model paced in real time.
 - Project foundation: package layout, CI, contribution and security guides, design doc
   and roadmap.
+
+### Fixed
+- A capacity search that never misses the target now reports "or more, the highest rate
+  tried" instead of presenting the top of the grid as the limit.

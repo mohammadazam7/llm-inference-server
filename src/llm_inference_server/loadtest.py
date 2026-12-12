@@ -380,8 +380,10 @@ def _capacity(args: argparse.Namespace) -> int:
             print(f"{name}: misses the target even at {min(RATES)} requests/s")
         else:
             at = tried[best]
+            # Passing at the highest rate tried means the limit was never reached.
+            more = " or more, the highest rate tried" if best == max(RATES) else ""
             print(
-                f"{name}: {best:g} requests/s "
+                f"{name}: {best:g} requests/s{more} "
                 f"(TTFT p95 {at.ttft_p95:.3f} s, {at.tokens_per_second:.1f} tokens/s)"
             )
         if args.seeds > 1:

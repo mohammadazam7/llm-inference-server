@@ -147,3 +147,13 @@ def test_seeds_repeat_the_search_and_list_each_answer(
     assert lines[2].startswith("  over 3 seeds: 6, ")
     assert len(lines[2].split(":")[1].split(",")) == 3
     assert main(["--max-ttft-p95", "0.5", "--seeds", "0"]) == 2
+
+
+def test_a_search_that_never_misses_says_the_limit_was_not_reached(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from llm_inference_server.loadtest import main
+
+    assert main(["--server", "one-at-a-time", "--max-ttft-p95", "0.5", "--requests", "1"]) == 0
+    line = capsys.readouterr().out.splitlines()[1]
+    assert line.startswith("one-at-a-time: 32 requests/s or more, the highest rate tried (")
