@@ -41,3 +41,7 @@ All notable changes to this project are documented here. The format follows
   `llm-serve` runs it with the simulated model paced in real time.
 - Project foundation: package layout, CI, contribution and security guides, design doc
   and roadmap.
+
+### Fixed
+- `llm-loadtest` stops with a message for `--requests 0` and a non-positive `--rate`
+  instead of a traceback, and refuses `--max-batch 0`, which used to run silently.

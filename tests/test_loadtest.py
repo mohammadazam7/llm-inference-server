@@ -147,3 +147,20 @@ def test_seeds_repeat_the_search_and_list_each_answer(
     assert lines[2].startswith("  over 3 seeds: 6, ")
     assert len(lines[2].split(":")[1].split(",")) == 3
     assert main(["--max-ttft-p95", "0.5", "--seeds", "0"]) == 2
+
+
+@pytest.mark.parametrize(
+    ("args", "message"),
+    [
+        (["--requests", "0"], "--requests must be at least 1"),
+        (["--rate", "-1"], "--rate must be positive"),
+        (["--max-batch", "0"], "--max-batch must be at least 1"),
+    ],
+)
+def test_bad_settings_stop_with_a_message_not_a_traceback(
+    args: list[str], message: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from llm_inference_server.loadtest import main
+
+    assert main(args) == 2
+    assert capsys.readouterr().out.strip() == f"llm-loadtest: {message}"
